@@ -1,0 +1,22 @@
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.eggs/
+.venv/
+venv/
+.env/
+.pytest_cache/
+.coverage
+htmlcov/
+.mypy_cache/
+.ruff_cache/
+# Regenerable install/output dirs — keep sources elsewhere.
+dist/
+build/
+out/
+coverage/
+target/
+
+# Local run of the worked example
+examples/synthetic_eval/_run/

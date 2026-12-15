@@ -1,0 +1,39 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "preregkit"
+version = "0.1.0"
+description = "Freeze preregistrations, log tries, gate sealed data, escrow blind harness results, and check error limits."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{name = "Heywood Geblomi"}]
+requires-python = ">=3.10"
+keywords = ["preregistration", "evaluation", "reproducibility", "escrow", "bootstrap"]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Intended Audience :: Science/Research",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Topic :: Scientific/Engineering",
+]
+dependencies = []
+
+[project.optional-dependencies]
+stats = ["numpy", "scipy"]
+dev = ["pytest", "numpy", "scipy"]
+
+[project.scripts]
+preregkit = "preregkit.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
