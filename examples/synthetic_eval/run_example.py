@@ -15,15 +15,19 @@ if SRC.is_dir():
 
 from preregkit import (  # noqa: E402
     Escrow,
+    RecipeRegistry,
     SealStore,
     TryLedger,
     clustered_bootstrap_upper,
     diff_tables,
     exact_upper,
     freeze_dir,
+    make_approval,
+    set_approver,
 )
 from preregkit.escrow import EscrowError  # noqa: E402
 from preregkit.hashutil import sha256_file, sha256_text  # noqa: E402
+from preregkit.paths import init_store  # noqa: E402
 from preregkit.unlock import UnlockError  # noqa: E402
 
 CANDIDATES = ["C1", "C2", "C3", "C4"]
@@ -111,6 +115,8 @@ def main() -> int:
     write_prereg(prereg)
     write_mailbox(data / "practice", "practice", 40)
     write_mailbox(data / "holdout", "holdout", 40)
+    init_store(store, approver="Blam")
+    set_approver(store, "Blam")
 
     print("== 1. freeze ==")
     print(f"  preregkit freeze {prereg} --register {store}")
@@ -136,10 +142,21 @@ def main() -> int:
     north_path.write_text(json.dumps(north, indent=2) + "\n", encoding="utf-8")
     south_path.write_text(json.dumps(south, indent=2) + "\n", encoding="utf-8")
     recipe = sha256_text("synthetic-spam-v1")
+    ambi = sha256_text("synthetic-spam-ambiguity-v1")
+    early = "2020-01-01T00:00:00-05:00"
+    registry = RecipeRegistry(store)
+    registry.register(recipe, who="north", timestamp=early, kind="recipe")
+    registry.register(ambi, who="north", timestamp=early, kind="ambiguity")
+    # Exploratory recipe is registered too so it can be logged as scored.
+    explor_recipe = sha256_text("synthetic-spam-exploratory-note")
+    explor_ambi = sha256_text("synthetic-spam-exploratory-ambiguity")
+    registry.register(explor_recipe, who="north", timestamp=early, kind="recipe")
+    registry.register(explor_ambi, who="north", timestamp=early, kind="ambiguity")
     main_ledger = TryLedger.in_store(store, "main")
     entry = main_ledger.append(
         who="north+south",
         recipe_hash=recipe,
+        ambiguity_hash=ambi,
         data_hash=data_hash,
         prereg=prereg,
         store=store,
@@ -149,7 +166,8 @@ def main() -> int:
     explor = TryLedger.in_store(store, "exploratory")
     explor.append(
         who="north",
-        recipe_hash=sha256_text("synthetic-spam-exploratory-note"),
+        recipe_hash=explor_recipe,
+        ambiguity_hash=explor_ambi,
         data_hash=data_hash,
         prereg=prereg,
         store=store,
@@ -182,6 +200,17 @@ def main() -> int:
         f"  disagreement demo: n_disagree={disagree['n_disagree']}, "
         f"agreed_pick={disagree['agreed_pick']}"
     )
+    # Same pick field on both tables, but one mismatched call: still no pick.
+    south_same_pick = call_table("south")
+    south_same_pick["calls"][0]["verdict"] = "fail"
+    south_same_pick["pick"] = "C2"
+    south_same_path = base / "tables" / "south_same_pick_disagrees.json"
+    south_same_path.write_text(json.dumps(south_same_pick, indent=2) + "\n", encoding="utf-8")
+    same_pick = diff_tables([north_path, south_same_path])
+    print(
+        f"  both named C2 but one call mismatched: n_disagree={same_pick['n_disagree']}, "
+        f"agreed_pick={same_pick['agreed_pick']}"
+    )
 
     print("== 6. limits ==")
     bound = exact_upper(2, 80, conf=0.95)
@@ -190,10 +219,31 @@ def main() -> int:
     print(f"  bootstrap upper (seed=7, engine={boot['engine']}) = {boot['upper']:.6f}")
 
     print("== 7. one-shot holdout ==")
-    holdout = seals.open("holdout", prereg_hash=frozen.prereg_hash, dest=base / "opened" / "holdout", who="north")
+    approval = make_approval(
+        store,
+        approver="Blam",
+        quote="Open the holdout once, after the pick.",
+        source="synthetic-eval:example",
+    )
+    holdout = seals.open(
+        "holdout",
+        prereg_hash=frozen.prereg_hash,
+        dest=base / "opened" / "holdout",
+        who="north",
+        approval=approval,
+        recipe_hash=recipe,
+        ambiguity_hash=ambi,
+    )
     print(f"  opened holdout once at {holdout}")
     try:
-        seals.open("holdout", prereg_hash=frozen.prereg_hash, who="south")
+        seals.open(
+            "holdout",
+            prereg_hash=frozen.prereg_hash,
+            who="south",
+            approval=approval,
+            recipe_hash=recipe,
+            ambiguity_hash=ambi,
+        )
         raise SystemExit("second holdout open should have been refused")
     except UnlockError as exc:
         print(f"  second open refused: {exc}")

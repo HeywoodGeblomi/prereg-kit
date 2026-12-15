@@ -14,10 +14,21 @@ FREEZES_DIR = "freezes"
 LEDGERS_DIR = "ledgers"
 SEALS_DIR = "seals"
 ESCROW_DIR = "escrow"
+RECIPES_DIR = "recipes"
+ERRATA_DIR = "errata"
+PUBLISHES_DIR = "publishes"
 
 
 def now_iso() -> str:
     return datetime.now().astimezone().isoformat(timespec="seconds")
+
+
+def parse_iso(value: str) -> datetime:
+    """Parse an ISO-8601 timestamp (accepts a trailing Z)."""
+    text = str(value).strip()
+    if text.endswith("Z"):
+        text = text[:-1] + "+00:00"
+    return datetime.fromisoformat(text)
 
 
 def ensure_dir(path: Path) -> Path:
@@ -92,17 +103,24 @@ def read_json(path: Path) -> Any:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def init_store(store: Path) -> Path:
+def init_store(store: Path, *, approver: str | None = None) -> Path:
     store = store.resolve()
     ensure_dir(store)
     ensure_dir(store / FREEZES_DIR)
     ensure_dir(store / LEDGERS_DIR)
     ensure_dir(store / SEALS_DIR)
     ensure_dir(store / ESCROW_DIR)
+    ensure_dir(store / RECIPES_DIR)
+    ensure_dir(store / ERRATA_DIR)
+    ensure_dir(store / PUBLISHES_DIR)
     meta = store / STORE_META
     if not meta.exists():
-        write_json(
-            meta,
-            {"version": 1, "created": now_iso(), "tool": "preregkit"},
-        )
+        record = {"version": 1, "created": now_iso(), "tool": "preregkit"}
+        if approver:
+            record["approver"] = str(approver).strip()
+        write_json(meta, record)
+    elif approver:
+        data = read_json(meta)
+        data["approver"] = str(approver).strip()
+        write_json(meta, data)
     return store

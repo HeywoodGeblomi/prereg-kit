@@ -64,7 +64,19 @@ def test_cli_freeze_verify_try_unlock_escrow_diff_stats(tmp_path: Path, prereg: 
     assert code == 0 and Path(opened["path"]).is_dir()
 
     recipe = sha256_text("r")
+    ambi = sha256_text("a")
     data_hash = sha256_text("d")
+    early = "2020-01-01T00:00:00-05:00"
+    code, _, err = _run(
+        ["recipe", "register", "--store", str(store), "--hash", recipe, "--kind", "recipe",
+         "--who", "north", "--timestamp", early]
+    )
+    assert code == 0, err
+    code, _, err = _run(
+        ["recipe", "register", "--store", str(store), "--hash", ambi, "--kind", "ambiguity",
+         "--who", "north", "--timestamp", early]
+    )
+    assert code == 0, err
     code, entry, err = _run(
         [
             "try",
@@ -77,13 +89,15 @@ def test_cli_freeze_verify_try_unlock_escrow_diff_stats(tmp_path: Path, prereg: 
             "north",
             "--recipe-hash",
             recipe,
+            "--ambiguity-hash",
+            ambi,
             "--data-hash",
             data_hash,
             "--prereg",
             str(prereg),
         ]
     )
-    assert code == 0 and entry["try_id"] == "T1"
+    assert code == 0 and entry["try_id"] == "T1", err
     code, v, err = _run(["try", "verify", "--store", str(store), "--ledger", "main"])
     assert code == 0 and v["ok"] is True and v["n"] == 1
 

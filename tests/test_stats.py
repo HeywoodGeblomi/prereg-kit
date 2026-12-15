@@ -96,3 +96,128 @@ def test_check_rate_limit_pass_and_fail():
     # n == 0 is a fail
     vacuous = check_rate_limit([], [], 0.05, seed=7, reps=10)
     assert vacuous["pass"] is False
+
+
+def test_count_rule_zero_of_414_passes_with_report_only_exact_bound():
+    # Tater review #1: a perfect 0/414 T3-miss row must pass under the count rule
+    # even though exact_upper(0, 414) > 0.
+    assert exact_upper(0, 414) > 0
+    result = check_rate_limit([0] * 414, [1] * 414, 0, rule="count", max_count=0)
+    assert result["pass"] is True
+    assert result["count_pass"] is True
+    assert result["k"] == 0 and result["n"] == 414
+    assert result["exact_upper_role"] == "report-only"
+    assert result["exact_upper"] == pytest.approx(exact_upper(0, 414))
+    # n == 0 still fails
+    vacuous = check_rate_limit([], [], 0, rule="count", max_count=0)
+    assert vacuous["pass"] is False and vacuous["vacuous"] is True
+    # 1 miss fails the count rule
+    miss = check_rate_limit([1] + [0] * 413, [1] * 414, 0, rule="count", max_count=0)
+    assert miss["pass"] is False
+
+
+def test_patient_and_record_clusters_both_required_and_seeded_per_unit():
+    # Record clusters in unsorted order; helper must sort by string id.
+    record_ids = ["r10", "r2", "r1"]
+    record_e = [0, 1, 0]
+    record_d = [10, 10, 10]
+    patient_ids = ["p2", "p1"]
+    patient_e = [1, 0]
+    patient_d = [15, 15]
+    combo = {"set": "practice", "candidate": "C2", "N": 200, "limit": "L1"}
+    ok = check_rate_limit(
+        limit=0.5,
+        clusters={
+            "record": (record_ids, record_e, record_d),
+            "patient": (patient_ids, patient_e, patient_d),
+        },
+        require_patient_and_record=True,
+        seed_spec=7,
+        combination=combo,
+        reps=200,
+        strict=True,
+    )
+    assert "patient" in ok["bootstraps"] and "record" in ok["bootstraps"]
+    assert ok["bootstraps"]["patient"]["cluster_unit"] == "patient"
+    assert ok["bootstraps"]["record"]["cluster_unit"] == "record"
+    assert ok["bootstraps"]["patient"]["fallback"] is False
+    # A cluster that is clearly over the limit fails the AND.
+    bad = check_rate_limit(
+        limit=0.05,
+        clusters={
+            "record": (["r1"], [0], [20]),
+            "patient": (["p1"], [20], [20]),
+        },
+        require_patient_and_record=True,
+        seed_spec=7,
+        combination=combo,
+        reps=200,
+        strict=True,
+    )
+    assert bad["exact_pass"] is False or bad["bootstraps"]["patient"]["pass"] is False
+    assert bad["pass"] is False
+
+
+def test_cluster_sort_order_is_pinned_string_ids():
+    from preregkit.stats import combination_seed, sort_clusters
+
+    ids, e, d = sort_clusters(["r10", "r2", "r1"], [7, 3, 1], [10, 10, 10])
+    assert ids == ["r1", "r10", "r2"]
+    assert e == [1, 7, 3]
+    # Same seed and same logical clusters in different input order => same upper.
+    a = clustered_bootstrap_upper(
+        [7, 3, 1], [10, 10, 10], cluster_ids=["r10", "r2", "r1"], seed=7, reps=500
+    )
+    b = clustered_bootstrap_upper(
+        [1, 7, 3], [10, 10, 10], cluster_ids=["r1", "r10", "r2"], seed=7, reps=500
+    )
+    assert a["upper"] == b["upper"]
+    # Mix mode changes the seed across cluster units.
+    s_rec = combination_seed("mix:7", combination={"set": "A", "candidate": "C1", "N": 8, "limit": "L1"}, cluster_unit="record")
+    s_pat = combination_seed("mix:7", combination={"set": "A", "candidate": "C1", "N": 8, "limit": "L1"}, cluster_unit="patient")
+    assert s_rec != s_pat
+    assert combination_seed(7) == 7
+
+
+def test_flag_rule_ties_unflagged_and_lowest_cutoff():
+    from preregkit.stats import flag_rate, is_flagged, lowest_cutoff
+
+    assert is_flagged(1.0, 1.0) is False  # tie
+    assert is_flagged(1.01, 1.0) is True
+    scores = [0.0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9]  # 10 normal windows
+    # 5% of 10 is 0.5, so at most 0 flags if we need <= 0.05? 1/10 = 0.1 > 0.05, so 0 flags.
+    c = lowest_cutoff(scores, 0.05)
+    assert flag_rate(scores, c) <= 0.05
+    assert all(not is_flagged(s, c) or flag_rate(scores, c) <= 0.05 for s in scores)
+    # At 0.20 we may flag up to 2 of 10.
+    c2 = lowest_cutoff(scores, 0.20)
+    assert flag_rate(scores, c2) <= 0.20
+    # The lowest such c should be as small as possible: flag as many as allowed.
+    smaller = min(scores) - 1
+    if flag_rate(scores, smaller) <= 0.20:
+        assert c2 == smaller
+    else:
+        assert flag_rate(scores, c2 - 1e-9) > 0.20 or c2 in scores
+
+
+def test_fallback_flag_and_strict_mode(monkeypatch):
+    from preregkit import stats as stats_mod
+    from preregkit.stats import exact_upper_report
+
+    report = exact_upper_report(2, 80)
+    assert report["fallback"] is False
+    assert report["engine"] == "scipy"
+    boot = clustered_bootstrap_upper([0, 1], [10, 10], seed=7, reps=50, strict=True)
+    assert boot["fallback"] is False
+    checked = check_rate_limit([0, 0], [50, 50], 0.05, seed=7, reps=50, strict=True)
+    assert checked["fallback"] is False
+
+    def no_scipy(q, a, b):
+        return None
+
+    monkeypatch.setattr(stats_mod, "_scipy_beta_ppf", no_scipy)
+    fb = exact_upper_report(2, 80)
+    assert fb["fallback"] is True
+    assert fb["engine"] == "stdlib"
+    with pytest.raises(stats_mod.StatsError, match="strict mode requires scipy"):
+        exact_upper_report(2, 80, strict=True)

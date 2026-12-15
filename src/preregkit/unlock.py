@@ -143,10 +143,22 @@ class SealStore:
         prereg: Path | str | None = None,
         dest: Path | str | None = None,
         who: str = "",
+        approval: dict | None = None,
+        recipe_hash: str | None = None,
+        ambiguity_hash: str | None = None,
+        for_scoring: bool = False,
+        when: str | None = None,
     ) -> Path:
         """Open a sealed set. Scoring code must present the bound frozen prereg hash.
 
-        A one-shot holdout records this opening and refuses a second call.
+        A one-shot holdout requires a recorded approval from the configured
+        approver *and* the freeze hash, and records this opening only after
+        the payload integrity check succeeds (a failed check does not burn
+        the shot). A second open is then refused.
+
+        Opening for scoring (``for_scoring=True``, and always for one-shot
+        sets) also requires the recipe and ambiguity hashes to have been
+        registered earlier.
         Returns the payload directory, or ``dest`` if a copy was requested.
         """
         info = self.status(name)
@@ -172,21 +184,54 @@ class SealStore:
                 f"one-shot set {name!r} was already opened at {first.get('timestamp')} "
                 f"and will not be opened again"
             )
+        scoring = bool(for_scoring) or bool(info.one_shot)
+        if info.one_shot:
+            if not approval:
+                raise UnlockError(
+                    "a one-shot holdout open requires a recorded approval from "
+                    "the configured approver plus the freeze hash"
+                )
+            if approval.get("approver") != _configured_approver(self.store):
+                raise UnlockError(
+                    "a one-shot holdout open requires a recorded approval from "
+                    "the configured approver plus the freeze hash"
+                )
+            # The freeze hash is the presented prereg hash, already checked above.
+        if scoring:
+            if not recipe_hash or not ambiguity_hash:
+                raise UnlockError(
+                    "scoring (and one-shot) opens require a recipe hash and an "
+                    "ambiguity hash that were registered earlier"
+                )
+            from .recipes import RecipeError, RecipeRegistry
+
+            try:
+                RecipeRegistry(self.store).require_registered_before(
+                    recipe_hash=recipe_hash,
+                    ambiguity_hash=ambiguity_hash,
+                    when=when or now_iso(),
+                )
+            except RecipeError as exc:
+                raise UnlockError(str(exc)) from exc
+        payload = Path(info.payload_dir)
+        # Integrity check BEFORE recording the opening, so a failed check
+        # does not burn a one-shot holdout.
+        current = _hash_tree(payload)
+        if current != info.data_hash:
+            raise UnlockError(f"payload hash has changed for {name!r}: {current} != {info.data_hash}")
         opening = {
             "name": name,
             "prereg_hash": presented,
-            "timestamp": now_iso(),
+            "timestamp": when or now_iso(),
             "who": who or "",
             "dest": str(Path(dest).resolve()) if dest else None,
+            "approval": approval,
+            "recipe_hash": hashutil.normalize_hash(recipe_hash) if recipe_hash else None,
+            "ambiguity_hash": hashutil.normalize_hash(ambiguity_hash) if ambiguity_hash else None,
         }
         openings_path = self._dir(name) / OPENINGS_NAME
         with openings_path.open("a", encoding="utf-8") as handle:
             handle.write(hashutil.canonical_json(opening) + "\n")
-        payload = Path(info.payload_dir)
-        # Confirm the payload still matches the seal hash.
-        current = _hash_tree(payload)
-        if current != info.data_hash:
-            raise UnlockError(f"payload hash has changed for {name!r}: {current} != {info.data_hash}")
         if dest is not None:
             dest_path = Path(dest).resolve()
             if dest_path.is_file():
@@ -231,3 +276,10 @@ def _hash_tree(root: Path) -> str:
     # Include empty directories so a empty-file tree still has a defined hash if needed.
     text = "".join(f"{digest}  {rel}\n" for digest, rel in entries)
     return hashutil.sha256_text(text)
+
+
+
+def _configured_approver(store: Path) -> str | None:
+    from .approval import configured_approver
+
+    return configured_approver(store)

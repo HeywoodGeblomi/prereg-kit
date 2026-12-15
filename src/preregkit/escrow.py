@@ -93,7 +93,15 @@ class Escrow:
             revealed=revealed,
         )
 
-    def commit(self, harness: str, table: Path | str, *, who: str = "") -> dict[str, Any]:
+    def commit(
+        self,
+        harness: str,
+        table: Path | str,
+        *,
+        who: str = "",
+        blind: bool = True,
+        reason: str = "",
+    ) -> dict[str, Any]:
         record = self._session()
         name = _check_name(harness)
         if name not in record["harnesses"]:
@@ -103,9 +111,19 @@ class Escrow:
         if not table_path.is_file():
             raise EscrowError(f"results table is not a file: {table_path}")
         digest = hashutil.sha256_file(table_path)
+        if not blind and not str(reason).strip():
+            raise EscrowError(
+                "a non-blind submission requires a reason "
+                "(e.g. \"saw another harness's results before locking\")"
+            )
         if dest.exists():
             existing = json.loads(dest.read_text(encoding="utf-8"))
-            if existing.get("table_hash") == digest:
+            same = (
+                existing.get("table_hash") == digest
+                and bool(existing.get("blind", True)) == bool(blind)
+                and existing.get("reason", "") == (reason or "")
+            )
+            if same:
                 return existing  # idempotent same-hash recommit
             raise EscrowError(
                 f"{name!r} already committed hash {existing['table_hash']}; "
@@ -117,6 +135,8 @@ class Escrow:
             "table_name": table_path.name,
             "timestamp": now_iso(),
             "who": who or name,
+            "blind": bool(blind),
+            "reason": reason or "",
         }
         write_json(dest, payload, readonly=True)
         return payload
@@ -159,6 +179,14 @@ class Escrow:
         }
         write_json(dest_dir / "REVEAL.json", meta, readonly=True)
         return meta
+
+    def blindness(self) -> dict[str, dict[str, Any]]:
+        """Per-harness blind flags from commits, for ``diff_tables(..., blindness=...)``."""
+        status = self.status()
+        out: dict[str, dict[str, Any]] = {}
+        for name, commit in status.committed.items():
+            out[name] = {"blind": bool(commit.get("blind", True)), "reason": commit.get("reason") or ""}
+        return out
 
 
 def _check_name(name: str) -> str:

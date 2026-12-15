@@ -56,3 +56,33 @@ def test_unknown_harness_refused(tmp_path: Path):
     table = _table(tmp_path / "west.json", "west")
     with pytest.raises(EscrowError, match="not an expected harness"):
         escrow.commit("west", table)
+
+
+def test_non_blind_commit_requires_reason_and_feeds_diff(tmp_path: Path):
+    escrow = Escrow(tmp_path / "session")
+    escrow.init(["north", "south"])
+    north = _table(tmp_path / "north.json", "north")
+    # reuse simple tables with calls for a later diff
+    import json
+    def write(path, harness, verdict, blind=True, reason=""):
+        path.write_text(json.dumps({
+            "harness": harness,
+            "pick": "C2",
+            "blind": blind,
+            "reason": reason,
+            "calls": [{"candidate": "C2", "bar": "precision", "set": "practice", "N": 200, "verdict": verdict}],
+        }) + "\n", encoding="utf-8")
+        return path
+    north = write(tmp_path / "north.json", "north", "pass")
+    south = write(tmp_path / "south.json", "south", "pass", blind=False, reason="saw another harness's results before locking")
+    with pytest.raises(EscrowError, match="reason"):
+        escrow.commit("south", south, blind=False)
+    escrow.commit("north", north, blind=True)
+    escrow.commit("south", south, blind=False, reason="saw another harness's results before locking")
+    flags = escrow.blindness()
+    assert flags["north"]["blind"] is True
+    assert flags["south"]["blind"] is False
+    from preregkit.diff import diff_tables
+    report = diff_tables([north, south], blindness=flags)
+    assert report["non_blind"][0]["harness"] == "south"
+    assert "saw another harness" in report["non_blind"][0]["reason"]

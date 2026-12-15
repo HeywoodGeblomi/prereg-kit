@@ -32,16 +32,24 @@ class TryEntry:
     note: str
     prev_hash: str
     entry_hash: str
+    ambiguity_hash: str | None = None
+    approval: dict[str, Any] | None = None
+    ran_before_registration: bool = False
+    scored: bool = True
 
     def payload(self) -> dict[str, Any]:
         """Fields that are hashed (everything except entry_hash)."""
         return {
+            "ambiguity_hash": self.ambiguity_hash,
+            "approval": self.approval,
             "data_hash": self.data_hash,
             "ledger": self.ledger,
             "note": self.note,
             "prev_hash": self.prev_hash,
             "prereg_hash": self.prereg_hash,
+            "ran_before_registration": bool(self.ran_before_registration),
             "recipe_hash": self.recipe_hash,
+            "scored": bool(self.scored),
             "seq": self.seq,
             "timestamp": self.timestamp,
             "try_id": self.try_id,
@@ -67,6 +75,12 @@ class TryEntry:
             note=str(data.get("note") or ""),
             prev_hash=hashutil.normalize_hash(data["prev_hash"]),
             entry_hash=hashutil.normalize_hash(data["entry_hash"]),
+            ambiguity_hash=(
+                hashutil.normalize_hash(data["ambiguity_hash"]) if data.get("ambiguity_hash") else None
+            ),
+            approval=data.get("approval"),
+            ran_before_registration=bool(data.get("ran_before_registration", False)),
+            scored=bool(data.get("scored", True)),
         )
 
 
@@ -149,8 +163,19 @@ class TryLedger:
         try_id: str | None = None,
         timestamp: str | None = None,
         id_prefix: str | None = None,
+        ambiguity_hash: str | None = None,
+        approval: dict[str, Any] | None = None,
+        scored: bool = True,
+        after_the_fact: bool = False,
     ) -> TryEntry:
-        """Append one try. The prereg must verify (folder) and/or be registered in the store."""
+        """Append one try. The prereg must verify (folder) and/or be registered in the store.
+
+        A scored try (the default) is refused unless the recipe hash *and* the
+        ambiguity hash were registered on the store earlier than this timestamp.
+        After-the-fact logs (``after_the_fact=True`` / ``scored=False``) are
+        still written, but carry ``ran_before_registration`` when that order
+        was not met.
+        """
         if not who or not str(who).strip():
             raise LedgerError("who is required")
         if prereg is None and store is None:
@@ -164,6 +189,32 @@ class TryLedger:
             )
         except FreezeError as exc:
             raise LedgerError(str(exc)) from exc
+        scored_flag = bool(scored) and not after_the_fact
+        when = timestamp or now_iso()
+        recipe_digest = hashutil.normalize_hash(recipe_hash)
+        ambi_digest = hashutil.normalize_hash(ambiguity_hash) if ambiguity_hash else None
+        ran_before = True
+        if store is not None and ambi_digest is not None:
+            from .recipes import RecipeError, RecipeRegistry
+
+            registry = RecipeRegistry(store)
+            ran_before = not (
+                registry.was_registered_before(recipe_digest, when, kind="recipe")
+                and registry.was_registered_before(ambi_digest, when, kind="ambiguity")
+            )
+            if scored_flag and ran_before:
+                try:
+                    registry.require_registered_before(
+                        recipe_hash=recipe_digest, ambiguity_hash=ambi_digest, when=when
+                    )
+                except RecipeError as exc:
+                    raise LedgerError(str(exc)) from exc
+        elif scored_flag:
+            raise LedgerError(
+                "a scored try requires a --store and both a recipe hash and an "
+                "ambiguity hash registered earlier; use after_the_fact=True to "
+                "log a late try with ran_before_registration"
+            )
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.path.touch(exist_ok=True)
         with self.path.open("a+", encoding="utf-8") as handle:
@@ -183,13 +234,17 @@ class TryLedger:
                     try_id=tid,
                     ledger=self.name,
                     who=str(who).strip(),
-                    recipe_hash=hashutil.normalize_hash(recipe_hash),
+                    recipe_hash=recipe_digest,
                     data_hash=hashutil.normalize_hash(data_hash),
                     prereg_hash=resolved,
-                    timestamp=timestamp or now_iso(),
+                    timestamp=when,
                     note=note or "",
                     prev_hash=prev,
                     entry_hash="",  # filled next
+                    ambiguity_hash=ambi_digest,
+                    approval=approval,
+                    ran_before_registration=bool(ran_before),
+                    scored=scored_flag,
                 )
                 entry.entry_hash = compute_entry_hash(entry.payload())
                 handle.write(hashutil.canonical_json(entry.to_dict()) + "\n")
