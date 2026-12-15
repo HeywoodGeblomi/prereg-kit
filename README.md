@@ -84,6 +84,10 @@ message reference, and a timestamp. The `approver` name must match the
 store's configured approver exactly; any other name is refused (agents
 cannot approve).
 
+Limitation: the kit records what whoever runs it enters. It cannot prove
+who actually approved. Verify an approval by checking the stored quote,
+timestamp, and source reference against the original conversation.
+
 **Escrow.** Each harness first commits the hash of its results table,
 with `blind=true/false` and a free-text `reason` (required when not
 blind, e.g. "saw another harness's results before locking"). `reveal` is
