@@ -221,3 +221,15 @@ def test_fallback_flag_and_strict_mode(monkeypatch):
     assert fb["engine"] == "stdlib"
     with pytest.raises(stats_mod.StatsError, match="strict mode requires scipy"):
         exact_upper_report(2, 80, strict=True)
+
+
+def test_sort_clusters_integer_ids_numeric_order():
+    import pytest
+    from preregkit.stats import StatsError, sort_clusters
+
+    ids, e, d = sort_clusters([10, 2, 1], [7, 3, 1], [10, 20, 30])
+    assert ids == ["1", "2", "10"] and e == [1, 3, 7] and d == [30, 20, 10]
+    ids, _, _ = sort_clusters(["10", "2", "1"], [0, 0, 0], [1, 1, 1])
+    assert ids == ["1", "10", "2"]  # strings stay string-sorted (documented)
+    with pytest.raises(StatsError, match="mix"):
+        sort_clusters([1, "2"], [0, 0], [1, 1])

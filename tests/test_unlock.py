@@ -119,3 +119,25 @@ def test_scoring_open_blocked_without_registered_hashes(prereg: Path, store: Pat
             recipe_hash=sha256_text("r"),
             ambiguity_hash=sha256_text("a"),
         )
+
+
+def test_existing_dest_does_not_burn_oneshot(prereg: Path, store: Path, tmp_path: Path, cleanup_readonly):
+    prereg_hash = _ready(prereg, store, cleanup_readonly)
+    set_approver(store, "Blam")
+    recipe, ambi = _hashes(store)
+    data = tmp_path / "holdout"
+    data.mkdir()
+    (data / "mail.txt").write_text("secret inbox\n", encoding="utf-8")
+    seals = SealStore(store)
+    seals.seal("holdout", data, prereg=prereg, one_shot=True)
+    approval = make_approval(store, approver="Blam", quote="Go ahead.", source="chat:msg-1")
+    taken = tmp_path / "taken"
+    taken.mkdir()
+    (taken / "x.txt").write_text("already here\n", encoding="utf-8")
+    kw = dict(prereg_hash=prereg_hash, approval=approval, recipe_hash=recipe, ambiguity_hash=ambi)
+    with pytest.raises(UnlockError, match="destination already exists"):
+        seals.open("holdout", dest=taken, **kw)
+    assert seals.status("holdout").openings == []  # shot was not burned
+    out = seals.open("holdout", dest=tmp_path / "fresh", **kw)
+    assert (out / "mail.txt").read_text(encoding="utf-8") == "secret inbox\n"
+    assert len(seals.status("holdout").openings) == 1

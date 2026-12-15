@@ -517,21 +517,31 @@ def sort_clusters(
     errors: Sequence[int] | Iterable[int],
     dens: Sequence[int] | Iterable[int],
 ) -> tuple[list[str], list[int], list[int]]:
-    """Return (ids, errors, dens) in the pinned order: sorted string ids.
+    """Return (ids, errors, dens) in the pinned order.
+
+    Integer ids sort in ascending numeric order (1, 2, 10). String ids sort as
+    strings ("1", "10", "2"), so zero-pad string ids if you want numeric
+    order. A mix of integer and string ids is rejected. Ids are returned as
+    strings either way.
 
     Zero-denominator clusters are kept. Ids must be unique. This is the order
     the bootstrap resamples; a different order with the same seed would change
     the upper bound, so callers should always pass ids through this helper
     (or pass ``cluster_ids=`` to ``clustered_bootstrap_upper``).
     """
-    ids = [str(x) for x in cluster_ids]
+    raw = list(cluster_ids)
+    is_int = [isinstance(x, int) and not isinstance(x, bool) for x in raw]
+    if any(is_int) and not all(is_int):
+        raise StatsError("cluster ids must be all integers or all strings, not a mix")
+    numeric = bool(raw) and all(is_int)
+    ids = [str(x) for x in raw]
     err_list = [int(x) for x in errors]
     den_list = [int(x) for x in dens]
     if not (len(ids) == len(err_list) == len(den_list)):
         raise StatsError("cluster_ids, errors, and dens must have the same length")
     if len(set(ids)) != len(ids):
         raise StatsError("cluster ids must be unique")
-    triples = sorted(zip(ids, err_list, den_list, strict=True), key=lambda item: item[0])
+    triples = sorted(zip(ids, err_list, den_list, strict=True), key=(lambda item: int(item[0])) if numeric else (lambda item: item[0]))
     return [t[0] for t in triples], [t[1] for t in triples], [t[2] for t in triples]
 
 

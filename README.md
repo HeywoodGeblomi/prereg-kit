@@ -247,15 +247,19 @@ Credit to Tater for pinning these against the v3/v4 evaluation practice:
 4. **One-shot holdout.** Opening requires a recorded approval from the
    configured approver plus the freeze hash. The payload integrity check
    runs before writing `OPENINGS.jsonl`, so a failed check does not burn
-   the shot.
+   the shot. An existing `dest` is also refused before the opening is
+   recorded (v0.2.1; before that it burned the shot).
 5. **Recipe and ambiguity hashes before scoring.** Scoring is blocked
    unless both hashes were registered earlier. After-the-fact logs are
    still allowed, flagged `ran_before_registration`.
 6. **Flag rule.** Flagged iff `score > c` (ties unflagged);
    `lowest_cutoff` finds the lowest `c` with a normal-window flag rate
    `<= limit`.
-7. **Pinned cluster order.** Sorted string ids, including
-   zero-denominator clusters; documented on `sort_clusters`.
+7. **Pinned cluster order.** Integer ids sort numerically (1, 2, 10);
+   string ids sort as strings ("1", "10", "2"), so zero-pad them for
+   numeric order; a mix is rejected. Zero-denominator clusters are kept.
+   Documented on `sort_clusters`. (v0.2.1: integer ids used to sort as
+   strings.)
 8. **Fallback vs strict.** Results computed without NumPy/SciPy are
    marked `fallback=True`. `strict=True` requires NumPy and SciPy.
 

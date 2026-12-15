@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "preregkit"
-version = "0.2.0"
+version = "0.2.1"
 description = "Freeze preregistrations, log tries, gate sealed data, escrow blind harness results, and check error limits."
 readme = "README.md"
 license = "MIT"

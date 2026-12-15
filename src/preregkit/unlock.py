@@ -219,6 +219,14 @@ class SealStore:
         current = _hash_tree(payload)
         if current != info.data_hash:
             raise UnlockError(f"payload hash has changed for {name!r}: {current} != {info.data_hash}")
+        # Destination check BEFORE recording the opening, so an existing
+        # destination does not burn a one-shot holdout.
+        dest_path = Path(dest).resolve() if dest is not None else None
+        if dest_path is not None:
+            if dest_path.is_file() or dest_path.is_symlink():
+                raise UnlockError(f"destination already exists: {dest_path}")
+            if dest_path.is_dir() and any(dest_path.iterdir()):
+                raise UnlockError(f"destination already exists: {dest_path}")
         opening = {
             "name": name,
             "prereg_hash": presented,
@@ -232,12 +240,7 @@ class SealStore:
         openings_path = self._dir(name) / OPENINGS_NAME
         with openings_path.open("a", encoding="utf-8") as handle:
             handle.write(hashutil.canonical_json(opening) + "\n")
-        if dest is not None:
-            dest_path = Path(dest).resolve()
-            if dest_path.is_file():
-                raise UnlockError(f"destination already exists: {dest_path}")
-            if dest_path.is_dir() and any(dest_path.iterdir()):
-                raise UnlockError(f"destination already exists: {dest_path}")
+        if dest_path is not None:
             if dest_path.is_dir():
                 dest_path.rmdir()
             shutil.copytree(payload, dest_path)
